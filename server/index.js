@@ -15,8 +15,16 @@ import {
   transcrever, gerarAlinhamento, gerarPdf,
 } from './alinhamento.js';
 
+// Limpa espaços e quebras de linha que entram ao colar os valores.
+const limpar = (v) => (v || '').replace(/\s+/g, '');
+let LIVEKIT_URL = limpar(process.env.LIVEKIT_URL);
+if (LIVEKIT_URL && !/^wss?:\/\//.test(LIVEKIT_URL)) {
+  LIVEKIT_URL = `wss://${LIVEKIT_URL.replace(/^https?:\/\//, '')}`;
+}
+const LIVEKIT_API_KEY = limpar(process.env.LIVEKIT_API_KEY);
+const LIVEKIT_API_SECRET = limpar(process.env.LIVEKIT_API_SECRET);
+
 const {
-  LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET,
   MAX_PESSOAS = '5',
   APK_URL = '',            // link de download do APK (GitHub Releases)
   NOME_APP = 'Rádio PTT',
