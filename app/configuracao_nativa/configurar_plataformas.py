@@ -34,6 +34,15 @@ if manifest.exists():
     manifest.write_text(xml, encoding="utf-8")
     print("Android: AndroidManifest.xml ajustado")
 
+# Regras para a otimização da versão final não remover o motor de áudio (WebRTC)
+proguard = raiz / "android/app/proguard-rules.pro"
+if proguard.parent.exists():
+    regras = "-keep class org.webrtc.** { *; }\n-keep class io.livekit.** { *; }\n-dontwarn org.webrtc.**\n"
+    atual = proguard.read_text(encoding="utf-8") if proguard.exists() else ""
+    if "org.webrtc" not in atual:
+        proguard.write_text(atual + regras, encoding="utf-8")
+    print("Android: proguard-rules.pro com regras do WebRTC")
+
 for nome in ("build.gradle.kts", "build.gradle"):
     gradle = raiz / "android/app" / nome
     if gradle.exists():
@@ -61,5 +70,14 @@ podfile = raiz / "ios/Podfile"
 if podfile.exists():
     txt = podfile.read_text(encoding="utf-8")
     txt = re.sub(r"^#?\s*platform :ios, '[\d.]+'", "platform :ios, '13.0'", txt, flags=re.M)
+    # permission_handler: liberar o pedido de microfone no iOS
+    if "PERMISSION_MICROPHONE" not in txt:
+        txt = txt.replace(
+            "flutter_additional_ios_build_settings(target)",
+            "flutter_additional_ios_build_settings(target)\n"
+            "    target.build_configurations.each do |config|\n"
+            "      config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] ||= ['$(inherited)', 'PERMISSION_MICROPHONE=1']\n"
+            "    end",
+        )
     podfile.write_text(txt, encoding="utf-8")
     print("iOS: Podfile com iOS 13.0")

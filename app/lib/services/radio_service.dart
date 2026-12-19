@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:livekit_client/livekit_client.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import '../config.dart';
 import 'api.dart';
@@ -34,8 +35,17 @@ class RadioService extends ChangeNotifier {
     conectando = true;
     erro = null;
     notifyListeners();
+    var etapa = 'microfone';
     try {
+      final perm = await Permission.microphone.request();
+      if (!perm.isGranted) {
+        erro = 'Permita o uso do microfone nas configurações do celular para falar no rádio.';
+        if (perm.isPermanentlyDenied) await openAppSettings();
+        return;
+      }
+      etapa = 'servidor';
       final t = await Api.i.tokenAudio(frequenciaId);
+      etapa = 'áudio';
       final room = Room(
         roomOptions: const RoomOptions(
           adaptiveStream: false,
@@ -59,13 +69,29 @@ class RadioService extends ChangeNotifier {
         ..listen((_) => notifyListeners());
 
       await room.connect(t['url'] as String, t['token'] as String);
-      await room.localParticipant?.setMicrophoneEnabled(true);
-      await room.localParticipant?.setMicrophoneEnabled(false);
-      await Hardware.instance.setSpeakerphoneOn(altoFalante);
-      _lerMetadados();
       conectado = true;
+      _lerMetadados();
+
+      // Publica o microfone já mudo, para o PTT responder na hora.
+      etapa = 'microfone';
+      try {
+        await room.localParticipant?.setMicrophoneEnabled(true);
+        await room.localParticipant?.setMicrophoneEnabled(false);
+      } catch (e) {
+        debugPrint('Microfone: $e');
+      }
+      try {
+        await Hardware.instance.setSpeakerphoneOn(altoFalante);
+      } catch (e) {
+        debugPrint('Alto-falante: $e');
+      }
     } catch (e) {
-      erro = e is ApiErro ? e.mensagem : 'Sem conexão com a frequência. Verifique a internet.';
+      final detalhe = e.toString();
+      erro = e is ApiErro
+          ? e.mensagem
+          : 'Falha na conexão ($etapa): '
+              '${detalhe.length > 140 ? detalhe.substring(0, 140) : detalhe}';
+      conectado = false;
       await _room?.dispose();
       _room = null;
     } finally {
