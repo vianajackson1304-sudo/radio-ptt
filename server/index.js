@@ -109,7 +109,12 @@ app.use('/download', express.static('publico', {
   setHeaders: (res) => res.setHeader('Content-Type', 'application/vnd.android.package-archive'),
 }));
 
-app.get('/saude', (_req, res) => res.json({ ok: true, gravacao: gravacaoConfigurada }));
+app.get('/saude', (_req, res) => res.json({
+  ok: true,
+  gravacao: gravacaoConfigurada,
+  versao: (process.env.RENDER_GIT_COMMIT || 'local').slice(0, 7),
+  livekitUrlOk: /^wss?:\/\/[a-z0-9.-]+$/i.test(LIVEKIT_URL),
+}));
 
 // ----- cadastro / login -----
 // Primeira vez: cria a conta. Depois: entra com a mesma matrícula + PIN.

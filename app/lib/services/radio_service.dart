@@ -68,7 +68,13 @@ class RadioService extends ChangeNotifier {
         ..on<RoomMetadataChangedEvent>((_) => _lerMetadados())
         ..listen((_) => notifyListeners());
 
-      await room.connect(t['url'] as String, t['token'] as String);
+      // Limpa espaços/quebras de linha e garante o "wss://" no endereço.
+      var url = (t['url'] as String).replaceAll(RegExp(r'\s+'), '');
+      if (!url.startsWith('ws://') && !url.startsWith('wss://')) {
+        url = 'wss://${url.replaceFirst(RegExp(r'^https?://'), '')}';
+      }
+      final token = (t['token'] as String).trim();
+      await room.connect(url, token);
       conectado = true;
       _lerMetadados();
 
