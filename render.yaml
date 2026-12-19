@@ -1,0 +1,25 @@
+# Publicação do servidor no Render (render.com) com um clique.
+services:
+  - type: web
+    name: radio-ptt
+    runtime: node
+    rootDir: server
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /saude
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NOME_APP
+        value: Rádio PTT
+      - key: MAX_PESSOAS
+        value: "5"
+      - key: APK_URL
+        value: https://github.com/vianajackson1304-sudo/radio-ptt/releases/latest/download/radio-ptt.apk
+      - key: LIVEKIT_URL
+        sync: false
+      - key: LIVEKIT_API_KEY
+        sync: false
+      - key: LIVEKIT_API_SECRET
+        sync: false
