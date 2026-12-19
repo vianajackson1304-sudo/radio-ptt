@@ -1,0 +1,7 @@
+node_modules/
+.env
+*.db
+*.db-*
+*.jks
+app/build/
+app/.dart_tool/

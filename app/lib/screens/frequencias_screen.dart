@@ -1,0 +1,176 @@
+import 'package:flutter/material.dart';
+import 'package:share_plus/share_plus.dart';
+
+import '../config.dart';
+import '../main.dart';
+import '../services/api.dart';
+import 'cadastro_screen.dart';
+import 'radio_screen.dart';
+
+/// Lista das frequências da pessoa, criar nova e entrar com código.
+class FrequenciasScreen extends StatefulWidget {
+  const FrequenciasScreen({super.key});
+
+  @override
+  State<FrequenciasScreen> createState() => _FrequenciasScreenState();
+}
+
+class _FrequenciasScreenState extends State<FrequenciasScreen> {
+  List<Map<String, dynamic>> _lista = [];
+  bool _carregando = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _carregar();
+  }
+
+  Future<void> _carregar() async {
+    setState(() => _carregando = true);
+    try {
+      _lista = await Api.i.frequencias();
+    } catch (e) {
+      if (e is ApiErro && e.status == 401) return _sair();
+      if (mounted) aviso(context, e is ApiErro ? e.mensagem : 'Sem conexão com o servidor.');
+    } finally {
+      if (mounted) setState(() => _carregando = false);
+    }
+  }
+
+  Future<String?> _perguntar(String titulo, String rotulo, {bool maiusculas = false}) {
+    final c = TextEditingController();
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(titulo),
+        content: TextField(
+          controller: c,
+          autofocus: true,
+          textCapitalization: maiusculas ? TextCapitalization.characters : TextCapitalization.sentences,
+          decoration: InputDecoration(labelText: rotulo),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, c.text.trim()), child: const Text('OK')),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _criar() async {
+    final nome = await _perguntar('Nova frequência', 'Nome (ex.: Equipe Campo 1)');
+    if (nome == null || nome.isEmpty) return;
+    try {
+      final f = await Api.i.criarFrequencia(nome);
+      await _carregar();
+      _abrir(f['id'] as int);
+    } catch (e) {
+      if (mounted) aviso(context, '$e');
+    }
+  }
+
+  Future<void> _entrarComCodigo() async {
+    final codigo = await _perguntar('Entrar com código', 'Código de 6 letras', maiusculas: true);
+    if (codigo == null || codigo.isEmpty) return;
+    try {
+      final f = await Api.i.entrarComCodigo(codigo);
+      await _carregar();
+      _abrir(f['id'] as int);
+    } catch (e) {
+      if (mounted) aviso(context, '$e');
+    }
+  }
+
+  void _abrir(int id) {
+    Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => RadioScreen(frequenciaId: id)))
+        .then((_) => _carregar());
+  }
+
+  void _convidarParaApp() {
+    final link = Api.i.apkUrl.isNotEmpty ? Api.i.apkUrl : Api.i.linkConvite('');
+    Share.share('Baixe o $nomeApp para falar com a equipe pelo rádio do celular:\n$link');
+  }
+
+  Future<void> _sair() async {
+    await Api.i.sair();
+    if (!mounted) return;
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const CadastroScreen()),
+      (_) => false,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final u = Api.i.usuario;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Frequências'),
+        actions: [
+          IconButton(tooltip: 'Enviar o app para a equipe', icon: const Icon(Icons.share), onPressed: _convidarParaApp),
+          PopupMenuButton<String>(
+            onSelected: (v) => v == 'sair' ? _sair() : null,
+            itemBuilder: (_) => [
+              PopupMenuItem(enabled: false, child: Text('${u?.nome ?? ''} · ${u?.matricula ?? ''}')),
+              const PopupMenuItem(value: 'sair', child: Text('Sair da conta')),
+            ],
+          ),
+        ],
+      ),
+      body: RefreshIndicator(
+        onRefresh: _carregar,
+        child: _carregando && _lista.isEmpty
+            ? const Center(child: CircularProgressIndicator())
+            : _lista.isEmpty
+                ? ListView(children: const [
+                    SizedBox(height: 120),
+                    Icon(Icons.radio, size: 64, color: Colors.white24),
+                    SizedBox(height: 12),
+                    Text('Você ainda não está em nenhuma frequência.\nCrie uma ou entre com um código.',
+                        textAlign: TextAlign.center, style: TextStyle(color: Colors.white60)),
+                  ])
+                : ListView.separated(
+                    itemCount: _lista.length,
+                    separatorBuilder: (_, __) => const Divider(height: 1),
+                    itemBuilder: (_, i) {
+                      final f = _lista[i];
+                      return ListTile(
+                        leading: const CircleAvatar(
+                          backgroundColor: corDestaque,
+                          child: Icon(Icons.settings_input_antenna, color: Colors.black),
+                        ),
+                        title: Text(f['nome'] as String, style: const TextStyle(fontWeight: FontWeight.w600)),
+                        subtitle: Text('Código ${f['codigo']} · ${f['total']} pessoa(s)'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => _abrir(f['id'] as int),
+                      );
+                    },
+                  ),
+      ),
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: _entrarComCodigo,
+                icon: const Icon(Icons.vpn_key),
+                label: const Text('Entrar com código'),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: FilledButton.icon(
+                onPressed: _criar,
+                style: FilledButton.styleFrom(foregroundColor: Colors.black),
+                icon: const Icon(Icons.add),
+                label: const Text('Nova frequência'),
+              ),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+}
