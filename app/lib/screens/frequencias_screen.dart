@@ -88,8 +88,12 @@ class _FrequenciasScreenState extends State<FrequenciasScreen> {
   }
 
   void _convidarParaApp() {
-    final link = Api.i.apkUrl.isNotEmpty ? Api.i.apkUrl : Api.i.linkConvite('');
-    Share.share('Baixe o $nomeApp para falar com a equipe pelo rádio do celular:\n$link');
+    Share.share(
+      'Baixe o $nomeApp para falar com a equipe pelo rádio do celular:\n'
+      '$apkUrlPadrao\n\n'
+      'Depois de baixar: abra o arquivo, permita "instalar desta fonte" e toque em Instalar. '
+      'Se aparecer aviso do Play Protect, toque em "Mais detalhes" > "Instalar mesmo assim".',
+    );
   }
 
   Future<void> _sair() async {

@@ -125,7 +125,11 @@ class _RadioScreenState extends State<RadioScreen> {
     Share.share(
       'Entre na frequência "$nome" do $nomeApp.\n'
       'Código: $_codigo\n\n'
-      'Baixe o app e veja como entrar:\n${Api.i.linkConvite(_codigo)}',
+      '1) Baixe o app: $apkUrlPadrao\n'
+      '2) Abra o arquivo e toque em Instalar (permita "instalar desta fonte"; '
+      'se o Play Protect avisar, toque em "Mais detalhes" > "Instalar mesmo assim").\n'
+      '3) Faça o cadastro com sua matrícula.\n'
+      '4) Toque em "Entrar com código" e digite: $_codigo',
     );
   }
 

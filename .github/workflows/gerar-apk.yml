@@ -38,8 +38,9 @@ jobs:
           python3 configuracao_nativa/configurar_plataformas.py
           flutter pub get
 
+      # Um APK por tipo de processador: arquivo bem menor e download rápido.
       - name: Compilar APK
-        run: flutter build apk --release --build-number=${{ github.run_number }}
+        run: flutter build apk --release --split-per-abi --build-number=${{ github.run_number }}
 
       # Assina com a SUA chave (para as atualizações instalarem por cima).
       # Se os segredos não existirem, o APK sai com a chave de teste.
@@ -49,16 +50,24 @@ jobs:
           KEYSTORE_SENHA: ${{ secrets.KEYSTORE_SENHA }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
         run: |
-          APK=build/app/outputs/flutter-apk/app-release.apk
+          OUT=build/app/outputs/flutter-apk
+          # radio-ptt.apk = celulares atuais (64 bits); radio-ptt-32bits.apk = celulares antigos
+          declare -A NOMES=( [arm64-v8a]=radio-ptt.apk [armeabi-v7a]=radio-ptt-32bits.apk )
           if [ -n "$KEYSTORE_BASE64" ]; then
             echo "$KEYSTORE_BASE64" | base64 -d > chave.jks
             SIGNER=$(ls -d $ANDROID_HOME/build-tools/*/ | sort -V | tail -1)apksigner
-            $SIGNER sign --ks chave.jks --ks-pass env:KEYSTORE_SENHA --ks-key-alias "$KEY_ALIAS" --out radio-ptt.apk $APK
-            rm chave.jks
-          else
-            echo "::warning::Sem chave configurada: usando assinatura de teste."
-            cp $APK radio-ptt.apk
           fi
+          for abi in "${!NOMES[@]}"; do
+            APK=$OUT/app-$abi-release.apk
+            if [ -n "$KEYSTORE_BASE64" ]; then
+              $SIGNER sign --ks chave.jks --ks-pass env:KEYSTORE_SENHA --ks-key-alias "$KEY_ALIAS" --out "${NOMES[$abi]}" $APK
+            else
+              cp $APK "${NOMES[$abi]}"
+            fi
+          done
+          rm -f chave.jks
+          [ -z "$KEYSTORE_BASE64" ] && echo "::warning::Sem chave configurada: usando assinatura de teste."
+          ls -lh radio-ptt*.apk
 
       - name: Publicar em Releases
         uses: softprops/action-gh-release@v2
@@ -66,4 +75,6 @@ jobs:
           tag_name: v1.0.${{ github.run_number }}
           name: Rádio PTT v1.0.${{ github.run_number }}
           make_latest: true
-          files: app/radio-ptt.apk
+          files: |
+            app/radio-ptt.apk
+            app/radio-ptt-32bits.apk
