@@ -86,7 +86,7 @@ class _RadioScreenState extends State<RadioScreen> {
 
   // ---------- pessoas ----------
   Future<void> _adicionarPessoa() async {
-    final max = (_info?['maxPessoas'] ?? 5) as int;
+    final max = (_info?['maxPessoas'] ?? 10) as int;
     if (_membros.length >= max) return aviso(context, 'Frequência cheia (máx. $max).');
     final c = TextEditingController();
     final matricula = await showDialog<String>(
@@ -230,7 +230,7 @@ class _RadioScreenState extends State<RadioScreen> {
               for (final m in _membros) _linhaMembro(m),
               ListTile(
                 leading: const CircleAvatar(child: Icon(Icons.person_add)),
-                title: Text('Adicionar pessoa (${_membros.length}/${_info?['maxPessoas'] ?? 5})'),
+                title: Text('Adicionar pessoa (${_membros.length}/${_info?['maxPessoas'] ?? 10})'),
                 onTap: _adicionarPessoa,
               ),
             ],

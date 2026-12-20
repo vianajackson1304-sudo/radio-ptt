@@ -10,5 +10,8 @@ const String apkUrlPadrao =
 /// Nome que aparece no app.
 const String nomeApp = 'Rádio PTT';
 
+/// Créditos exibidos no app.
+const String creditos = 'Feito por Jackson Viana';
+
 /// Tempo máximo de uma transmissão, como num rádio de verdade.
 const Duration tempoMaximoTransmissao = Duration(seconds: 60);

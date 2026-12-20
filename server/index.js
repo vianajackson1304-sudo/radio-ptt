@@ -25,7 +25,7 @@ const LIVEKIT_API_KEY = limpar(process.env.LIVEKIT_API_KEY);
 const LIVEKIT_API_SECRET = limpar(process.env.LIVEKIT_API_SECRET);
 
 const {
-  MAX_PESSOAS = '5',
+  MAX_PESSOAS = '10',
   APK_URL = '',            // link de download do APK (GitHub Releases)
   NOME_APP = 'Rádio PTT',
   PORT = '3000',
@@ -36,7 +36,7 @@ if (!LIVEKIT_URL || !LIVEKIT_API_KEY || !LIVEKIT_API_SECRET) {
   process.exit(1);
 }
 
-const maxPessoas = Number(MAX_PESSOAS) || 5;
+const maxPessoas = Number(MAX_PESSOAS) || 10;
 const lkHttp = LIVEKIT_URL.replace(/^ws/, 'http');
 const salas = new RoomServiceClient(lkHttp, LIVEKIT_API_KEY, LIVEKIT_API_SECRET);
 const egress = new EgressClient(lkHttp, LIVEKIT_API_KEY, LIVEKIT_API_SECRET);

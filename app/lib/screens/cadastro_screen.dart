@@ -97,6 +97,12 @@ class _CadastroScreenState extends State<CadastroScreen> {
                         ? const SizedBox(height: 22, width: 22, child: CircularProgressIndicator(strokeWidth: 2))
                         : const Text('Entrar', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
                   ),
+                  const SizedBox(height: 40),
+                  const Text(
+                    creditos,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.white54, fontSize: 13, letterSpacing: .3),
+                  ),
                 ],
               ),
             ),

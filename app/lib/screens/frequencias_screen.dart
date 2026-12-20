@@ -117,6 +117,10 @@ class _FrequenciasScreenState extends State<FrequenciasScreen> {
             onSelected: (v) => v == 'sair' ? _sair() : null,
             itemBuilder: (_) => [
               PopupMenuItem(enabled: false, child: Text('${u?.nome ?? ''} · ${u?.matricula ?? ''}')),
+              const PopupMenuItem(
+                enabled: false,
+                child: Text('$nomeApp · $creditos', style: TextStyle(fontSize: 12)),
+              ),
               const PopupMenuItem(value: 'sair', child: Text('Sair da conta')),
             ],
           ),

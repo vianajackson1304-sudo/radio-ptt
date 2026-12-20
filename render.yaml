@@ -14,7 +14,7 @@ services:
       - key: NOME_APP
         value: Rádio PTT
       - key: MAX_PESSOAS
-        value: "5"
+        value: "10"
       - key: APK_URL
         value: https://github.com/vianajackson1304-sudo/radio-ptt/releases/latest/download/radio-ptt.apk
       - key: LIVEKIT_URL
