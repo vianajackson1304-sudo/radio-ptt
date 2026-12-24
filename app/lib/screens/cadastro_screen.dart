@@ -17,8 +17,9 @@ class CadastroScreen extends StatefulWidget {
 
 class _CadastroScreenState extends State<CadastroScreen> {
   final _form = GlobalKey<FormState>();
-  final _matricula = TextEditingController();
-  final _nome = TextEditingController();
+  final _matricula = TextEditingController(text: Api.i.usuario?.matricula);
+  final _nome = TextEditingController(text: Api.i.usuario?.nome);
+  final _codigo = TextEditingController();
   final _pin = TextEditingController();
   bool _enviando = false;
 
@@ -27,6 +28,16 @@ class _CadastroScreenState extends State<CadastroScreen> {
     setState(() => _enviando = true);
     try {
       await Api.i.cadastrar(_matricula.text.trim(), _nome.text.trim(), _pin.text.trim());
+      final codigo = _codigo.text.trim();
+      if (codigo.isNotEmpty) {
+        try {
+          final f = await Api.i.entrarComCodigo(codigo);
+          await Api.i.lembrarFrequencia(f['id'] as int);
+        } catch (e) {
+          if (mounted) aviso(context, e is ApiErro ? e.mensagem : 'Não foi possível entrar na frequência agora.');
+        }
+      }
+      FrequenciasScreen.abrirAoCarregar = true;
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(builder: (_) => const FrequenciasScreen()),
@@ -86,6 +97,16 @@ class _CadastroScreenState extends State<CadastroScreen> {
                     ),
                     validator: (v) => (v == null || v.length != 4) ? 'O PIN tem 4 números' : null,
                   ),
+                  const SizedBox(height: 16),
+                  TextFormField(
+                    controller: _codigo,
+                    textCapitalization: TextCapitalization.characters,
+                    decoration: const InputDecoration(
+                      labelText: 'Código da equipe (se tiver)',
+                      helperText: 'Está no convite. Com ele você já entra na frequência da equipe.',
+                      prefixIcon: Icon(Icons.groups),
+                    ),
+                  ),
                   const SizedBox(height: 24),
                   FilledButton(
                     onPressed: _enviando ? null : _entrar,
@@ -94,7 +115,7 @@ class _CadastroScreenState extends State<CadastroScreen> {
                       foregroundColor: Colors.black,
                     ),
                     child: _enviando
-                        ? const SizedBox(height: 22, width: 22, child: CircularProgressIndicator(strokeWidth: 2))
+                        ? const Text('Entrando… pode levar até 1 minuto')
                         : const Text('Entrar', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
                   ),
                   const SizedBox(height: 40),

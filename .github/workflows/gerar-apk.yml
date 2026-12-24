@@ -6,7 +6,7 @@ name: Gerar APK
 
 on:
   push:
-    branches: [main, gravacao-ia-video]
+    branches: [main, login-permanente]
     paths: ['app/**', '.github/workflows/gerar-apk.yml']
   workflow_dispatch:
 
@@ -79,9 +79,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           # main = versão da equipe; outros ramos = versão de teste (não muda o link da equipe)
-          tag_name: ${{ github.ref_name == 'main' && format('v1.1.{0}', github.run_number) || format('teste-{0}', github.run_number) }}
+          tag_name: ${{ github.ref_name == 'main' && format('v1.2.{0}', github.run_number) || format('teste-{0}', github.run_number) }}
           target_commitish: ${{ github.sha }}
-          name: Rádio PTT ${{ github.ref_name == 'main' && 'v1.1' || 'TESTE' }}.${{ github.run_number }}
+          name: Rádio PTT ${{ github.ref_name == 'main' && 'v1.2' || 'TESTE' }}.${{ github.run_number }}
           prerelease: ${{ github.ref_name != 'main' }}
           make_latest: ${{ github.ref_name == 'main' }}
           files: |

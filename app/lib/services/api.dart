@@ -29,8 +29,6 @@ class Api {
 
   String? _token;
   Usuario? usuario;
-  String apkUrl = '';
-
   bool get logado => _token != null;
 
   Future<void> carregarSessao() async {
@@ -39,17 +37,16 @@ class Api {
     final m = p.getString('matricula');
     final n = p.getString('nome');
     if (m != null && n != null) usuario = Usuario(m, n);
-    if (_token != null) {
-      try {
-        final r = await _get('/eu');
-        usuario = Usuario.fromJson(r['usuario']);
-        apkUrl = (r['apkUrl'] ?? '') as String;
-      } on ApiErro catch (e) {
-        if (e.status == 401) await _limpar();
-      } catch (_) {
-        // sem internet: continua logado com os dados salvos
-      }
-    }
+    ultimaFrequencia = p.getInt('ultima');
+    // não espera o servidor: o app já abre logado com os dados do celular
+  }
+
+  /// Frequência que o app abre sozinho ao iniciar.
+  int? ultimaFrequencia;
+
+  Future<void> lembrarFrequencia(int id) async {
+    ultimaFrequencia = id;
+    await (await SharedPreferences.getInstance()).setInt('ultima', id);
   }
 
   Future<void> cadastrar(String matricula, String nome, String pin) async {
@@ -60,9 +57,6 @@ class Api {
     await p.setString('token', _token!);
     await p.setString('matricula', usuario!.matricula);
     await p.setString('nome', usuario!.nome);
-    try {
-      apkUrl = ((await _get('/eu'))['apkUrl'] ?? '') as String;
-    } catch (_) {}
   }
 
   Future<void> sair() async {
@@ -74,15 +68,25 @@ class Api {
 
   Future<void> _limpar() async {
     _token = null;
-    usuario = null;
+    ultimaFrequencia = null;
     final p = await SharedPreferences.getInstance();
     await p.remove('token');
     await p.remove('frequencias');
+    await p.remove('ultima');
+    // matrícula e nome ficam, para já aparecerem preenchidos no cadastro
   }
 
   // ---- frequências ----
   Future<List<Map<String, dynamic>>> frequencias() async {
-    final lista = List<Map<String, dynamic>>.from((await _get('/frequencias'))['frequencias']);
+    // manda os crachás guardados: se o servidor reiniciou, as frequências voltam sozinhas
+    final crachas = [
+      for (final f in await frequenciasSalvas())
+        if (f['cracha'] != null) f['cracha'],
+    ];
+    final r = crachas.isEmpty
+        ? await _get('/frequencias')
+        : await _post('/frequencias/restaurar', {'crachas': crachas});
+    final lista = List<Map<String, dynamic>>.from(r['frequencias']);
     final p = await SharedPreferences.getInstance();
     await p.setString('frequencias', jsonEncode(lista)); // para mostrar sem internet
     return lista;
@@ -143,10 +147,21 @@ class Api {
   Future<Map<String, dynamic>> _post(String caminho, Map body) => _send('POST', caminho, body);
 
   Future<Map<String, dynamic>> _send(String metodo, String caminho, [Map? body]) async {
+    try {
+      return await _enviar(metodo, caminho, body);
+    } on ApiErro catch (e) {
+      // o servidor pode ter reiniciado com o app aberto: restaura e tenta mais uma vez
+      if (e.status != 404 || !RegExp(r'^/frequencias/\d').hasMatch(caminho)) rethrow;
+      await frequencias();
+      return _enviar(metodo, caminho, body);
+    }
+  }
+
+  Future<Map<String, dynamic>> _enviar(String metodo, String caminho, Map? body) async {
     final req = http.Request(metodo, Uri.parse('$servidorUrl$caminho'))..headers.addAll(_headers());
     if (body != null) req.body = jsonEncode(body);
     final resp = await http.Response.fromStream(
-        await req.send().timeout(const Duration(seconds: 20)));
+        await req.send().timeout(const Duration(seconds: 90)));
     if (resp.statusCode >= 400) throw _erroDe(resp);
     if (resp.body.isEmpty) return {};
     return Map<String, dynamic>.from(jsonDecode(utf8.decode(resp.bodyBytes)));

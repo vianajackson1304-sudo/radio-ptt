@@ -12,6 +12,9 @@ import 'radio_screen.dart';
 class FrequenciasScreen extends StatefulWidget {
   const FrequenciasScreen({super.key});
 
+  /// Ao abrir o app (ou logo depois do cadastro), já entra na frequência da pessoa.
+  static bool abrirAoCarregar = true;
+
   @override
   State<FrequenciasScreen> createState() => _FrequenciasScreenState();
 }
@@ -27,12 +30,23 @@ class _FrequenciasScreenState extends State<FrequenciasScreen> {
   }
 
   Future<void> _carregar() async {
+    if (_lista.isEmpty) _lista = await Api.i.frequenciasSalvas();
+    if (!mounted) return;
     setState(() => _carregando = true);
     try {
       _lista = await Api.i.frequencias();
+      if (mounted && FrequenciasScreen.abrirAoCarregar) {
+        FrequenciasScreen.abrirAoCarregar = false;
+        final ids = [for (final f in _lista) f['id'] as int];
+        final ultima = Api.i.ultimaFrequencia;
+        if (ids.contains(ultima)) {
+          _abrir(ultima!);
+        } else if (ids.length == 1) {
+          _abrir(ids.first);
+        }
+      }
     } catch (e) {
       if (e is ApiErro && e.status == 401) return _sair();
-      if (_lista.isEmpty) _lista = await Api.i.frequenciasSalvas();
       if (mounted) {
         aviso(context, e is ApiErro ? e.mensagem : 'Sem conexão. Você ainda pode usar o "Rádio sem internet".');
       }
@@ -86,6 +100,9 @@ class _FrequenciasScreenState extends State<FrequenciasScreen> {
   }
 
   void _abrir(int id) {
+    if (!mounted) return;
+    FrequenciasScreen.abrirAoCarregar = false; // se voltar para a lista, fica na lista
+    Api.i.lembrarFrequencia(id);
     Navigator.of(context)
         .push(MaterialPageRoute(builder: (_) => RadioScreen(frequenciaId: id)))
         .then((_) => _carregar());
@@ -97,10 +114,18 @@ class _FrequenciasScreenState extends State<FrequenciasScreen> {
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => RadioLocalScreen(canal: canal)));
   }
 
+  /// Códigos no convite, para quem chega não ficar perdido.
+  String _codigos() {
+    if (_lista.isEmpty) return '';
+    final linhas = _lista.map((f) => '• ${f['nome']}: ${f['codigo']}').join('\n');
+    return 'No cadastro, preencha o "Código da equipe" para já entrar na frequência:\n$linhas\n\n';
+  }
+
   void _convidarParaApp() {
     Share.share(
       'Baixe o $nomeApp para falar com a equipe pelo rádio do celular:\n'
       '$apkUrlPadrao\n\n'
+      '${_codigos()}'
       'Depois de baixar: abra o arquivo, permita "instalar desta fonte" e toque em Instalar. '
       'Se aparecer aviso do Play Protect, toque em "Mais detalhes" > "Instalar mesmo assim".',
     );
@@ -138,10 +163,20 @@ class _FrequenciasScreenState extends State<FrequenciasScreen> {
           ),
         ],
       ),
-      body: RefreshIndicator(
+      body: Column(children: [
+        if (_carregando) ...const [
+          LinearProgressIndicator(),
+          Padding(
+            padding: EdgeInsets.all(12),
+            child: Text('Conectando ao servidor… a primeira vez do dia pode levar até 1 minuto.',
+                textAlign: TextAlign.center, style: TextStyle(color: Colors.white70)),
+          ),
+        ],
+        Expanded(
+          child: RefreshIndicator(
         onRefresh: _carregar,
         child: _carregando && _lista.isEmpty
-            ? const Center(child: CircularProgressIndicator())
+            ? const SizedBox.expand()
             : _lista.isEmpty
                 ? ListView(children: const [
                     SizedBox(height: 120),
@@ -167,7 +202,9 @@ class _FrequenciasScreenState extends State<FrequenciasScreen> {
                       );
                     },
                   ),
-      ),
+          ),
+        ),
+      ]),
       bottomNavigationBar: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(16),

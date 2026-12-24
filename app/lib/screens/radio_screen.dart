@@ -34,10 +34,9 @@ class _RadioScreenState extends State<RadioScreen> {
     _radio.addListener(_atualizar);
     _carregarInfo();
     _radio.conectar();
-    // enquanto grava, não deixa o servidor grátis "dormir"
-    _acordado = Timer.periodic(const Duration(minutes: 2), (_) {
-      if (_radio.gravando) _carregarInfo(silencioso: true);
-    });
+    // enquanto alguém está na frequência, atualiza a lista de pessoas e
+    // o servidor grátis não "dorme"
+    _acordado = Timer.periodic(const Duration(minutes: 2), (_) => _carregarInfo(silencioso: true));
   }
 
   void _atualizar() {
@@ -140,8 +139,8 @@ class _RadioScreenState extends State<RadioScreen> {
       '1) Baixe o app: $apkUrlPadrao\n'
       '2) Abra o arquivo e toque em Instalar (permita "instalar desta fonte"; '
       'se o Play Protect avisar, toque em "Mais detalhes" > "Instalar mesmo assim").\n'
-      '3) Faça o cadastro com sua matrícula.\n'
-      '4) Toque em "Entrar com código" e digite: $_codigo',
+      '3) No cadastro, coloque sua matrícula, seu nome, um PIN de 4 números e o Código da equipe: $_codigo\n'
+      'Pronto: você já entra direto na frequência.',
     );
   }
 
