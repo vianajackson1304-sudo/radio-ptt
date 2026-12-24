@@ -104,6 +104,9 @@ for nome in ("build.gradle.kts", "build.gradle"):
         txt = gradle.read_text(encoding="utf-8")
         txt = re.sub(r"minSdk(Version)?\s*=?\s*flutter\.minSdkVersion",
                      lambda m: "minSdk = 24" if nome.endswith(".kts") else "minSdkVersion 24", txt)
+        # o Android 17 (API 37) exige permissão extra para falar pela rede local
+        txt = re.sub(r"targetSdk(Version)?\s*=?\s*flutter\.targetSdkVersion",
+                     lambda m: "targetSdk = 36" if nome.endswith(".kts") else "targetSdkVersion 36", txt)
         gradle.write_text(txt, encoding="utf-8")
         print(f"Android: {nome} com minSdk 24")
 

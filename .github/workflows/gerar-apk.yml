@@ -37,6 +37,9 @@ jobs:
           flutter create --platforms=android,ios --org br.com.radioptt --project-name radio_ptt .
           python3 configuracao_nativa/configurar_plataformas.py
           flutter pub get
+          # essa biblioteca de áudio pede uma versão antiga do Android para compilar
+          sed -i -E 's/compileSdk(Version)? *=? *33/compileSdk 36/' ~/.pub-cache/hosted/pub.dev/flutter_pcm_sound-*/android/build.gradle
+          grep -n "Sdk" android/app/build.gradle* ~/.pub-cache/hosted/pub.dev/flutter_pcm_sound-*/android/build.gradle
 
       - name: Procurar erros no código
         run: flutter analyze --no-fatal-infos --no-fatal-warnings lib
