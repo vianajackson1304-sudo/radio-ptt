@@ -1,19 +1,15 @@
 // Servidor do app Rádio PTT
-// Cadastro (matrícula + nome + PIN), frequências de até 5 pessoas,
-// tokens de áudio (LiveKit), gravação, alinhamento em PDF e página de convite.
+// Cadastro (matrícula + nome + PIN), frequências de até 10 pessoas,
+// tokens de áudio e vídeo (LiveKit), gravação com IA, alinhamento em PDF e página de convite.
 
 import 'dotenv/config';
 import crypto from 'node:crypto';
 import express from 'express';
-import {
-  AccessToken, RoomServiceClient, EgressClient,
-  EncodedFileOutput, EncodedFileType, S3Upload,
-} from 'livekit-server-sdk';
+import fs from 'node:fs';
+import { AccessToken, RoomServiceClient } from 'livekit-server-sdk';
 import { db } from './db.js';
-import {
-  gravacaoConfigurada, s3Config, linkDoAudio,
-  transcrever, gerarAlinhamento, gerarPdf,
-} from './alinhamento.js';
+import { iaConfigurada, transcrever, resumir, gerarPdf } from './alinhamento.js';
+import { Gravador, caminhoPcm, lerWav } from './gravador.js';
 
 // Limpa espaços e quebras de linha que entram ao colar os valores.
 const limpar = (v) => (v || '').replace(/\s+/g, '');
@@ -39,7 +35,6 @@ if (!LIVEKIT_URL || !LIVEKIT_API_KEY || !LIVEKIT_API_SECRET) {
 const maxPessoas = Number(MAX_PESSOAS) || 10;
 const lkHttp = LIVEKIT_URL.replace(/^ws/, 'http');
 const salas = new RoomServiceClient(lkHttp, LIVEKIT_API_KEY, LIVEKIT_API_SECRET);
-const egress = new EgressClient(lkHttp, LIVEKIT_API_KEY, LIVEKIT_API_SECRET);
 
 const sala = (id) => `freq-${id}`;
 
@@ -111,7 +106,8 @@ app.use('/download', express.static('publico', {
 
 app.get('/saude', (_req, res) => res.json({
   ok: true,
-  gravacao: gravacaoConfigurada,
+  gravacao: true,
+  ia: iaConfigurada,
   versao: (process.env.RENDER_GIT_COMMIT || 'local').slice(0, 7),
   livekitUrlOk: /^wss?:\/\/[a-z0-9.-]+$/i.test(LIVEKIT_URL),
 }));
@@ -197,7 +193,7 @@ app.get('/frequencias/:id', autenticar, exigirMembro, (req, res) => {
   const f = req.frequencia;
   res.json({
     id: f.id, nome: f.nome, codigo: f.codigo, dono: f.dono,
-    membros: membrosDe(f.id), maxPessoas, gravacao: gravacaoConfigurada, apkUrl: APK_URL,
+    membros: membrosDe(f.id), maxPessoas, gravacao: true, ia: iaConfigurada, apkUrl: APK_URL,
   });
 });
 
@@ -230,7 +226,7 @@ app.delete('/frequencias/:id/membros/:matricula', autenticar, exigirMembro, (req
 app.post('/frequencias/:id/token', autenticar, exigirMembro, async (req, res) => {
   try {
     const nomeSala = sala(req.frequencia.id);
-    await salas.createRoom({ name: nomeSala, maxParticipants: maxPessoas, emptyTimeout: 600 });
+    await salas.createRoom({ name: nomeSala, maxParticipants: maxPessoas + 1 /* gravador */, emptyTimeout: 600 });
     const at = new AccessToken(LIVEKIT_API_KEY, LIVEKIT_API_SECRET, {
       identity: req.usuario.matricula,   // a matrícula identifica a pessoa
       name: req.usuario.nome,
@@ -248,53 +244,96 @@ app.post('/frequencias/:id/token', autenticar, exigirMembro, async (req, res) =>
 async function avisarSala(id, dados) {
   await salas.updateRoomMetadata(sala(id), JSON.stringify(dados)).catch(() => {});
 }
-async function nomesNaSala(id) {
-  try {
-    return (await salas.listParticipants(sala(id))).map((p) => p.name || p.identity);
-  } catch { return []; }
-}
+
+const gravadores = new Map();   // frequência -> { gid, gravador }
+const processos = new Map();    // gravação -> IA em andamento
+const errosIa = new Map();      // gravação -> última mensagem de erro
 
 app.post('/frequencias/:id/gravacao/iniciar', autenticar, exigirMembro, async (req, res) => {
-  if (!gravacaoConfigurada) return erro(res, 501, 'Gravação ainda não configurada no servidor.');
   const f = req.frequencia;
-  const aberta = db.prepare('SELECT id FROM gravacoes WHERE frequencia_id = ? AND fim IS NULL').get(f.id);
-  if (aberta) return erro(res, 409, 'Já existe uma gravação em andamento.');
-
+  if (gravadores.has(f.id)) return erro(res, 409, 'Já existe uma gravação em andamento.');
+  gravadores.set(f.id, null);   // reserva, para dois toques juntos não gravarem em dobro
+  let gid;
   try {
-    const arquivo = `gravacoes/freq-${f.id}/${new Date().toISOString().replace(/[:.]/g, '-')}.ogg`;
-    const saida = new EncodedFileOutput({
-      fileType: EncodedFileType.OGG,
-      filepath: arquivo,
-      output: { case: 's3', value: new S3Upload(s3Config) },
+    gid = Number(db.prepare(
+      `INSERT INTO gravacoes (frequencia_id, arquivo, iniciada_por, participantes) VALUES (?, '', ?, ?)`,
+    ).run(f.id, req.usuario.nome, JSON.stringify([req.usuario.nome])).lastInsertRowid);
+    const at = new AccessToken(LIVEKIT_API_KEY, LIVEKIT_API_SECRET, {
+      identity: `gravador-${gid}`, name: 'Gravador', ttl: '3h',
     });
-    const info = await egress.startRoomCompositeEgress(sala(f.id), { file: saida }, { audioOnly: true });
-    const participantes = await nomesNaSala(f.id);
-    const { lastInsertRowid } = db.prepare(
-      `INSERT INTO gravacoes (frequencia_id, egress_id, arquivo, iniciada_por, participantes)
-       VALUES (?, ?, ?, ?, ?)`,
-    ).run(f.id, info.egressId, arquivo, req.usuario.nome, JSON.stringify(participantes));
+    at.addGrant({
+      roomJoin: true, room: sala(f.id), hidden: true,
+      canPublish: false, canPublishData: false, canSubscribe: true,
+    });
+    const gravador = new Gravador(gid, () => encerrarGravacao(f.id).catch(console.error));
+    gravadores.set(f.id, { gid, gravador });
+    await gravador.conectar(LIVEKIT_URL, await at.toJwt());
     // todos os celulares mostram o aviso "GRAVANDO"
     await avisarSala(f.id, { gravando: true, por: req.usuario.nome });
-    res.json({ id: Number(lastInsertRowid) });
+    res.json({ id: gid });
   } catch (e) {
     console.error(e);
-    erro(res, 500, 'Não foi possível iniciar a gravação. Alguém precisa estar conectado na frequência.');
+    await gravadores.get(f.id)?.gravador.parar().catch(() => {});
+    gravadores.delete(f.id);
+    if (gid) db.prepare('DELETE FROM gravacoes WHERE id = ?').run(gid);
+    erro(res, 500, 'Não foi possível iniciar a gravação. Tente de novo.');
   }
 });
 
+async function encerrarGravacao(fid) {
+  const g = gravadores.get(fid);
+  if (!g || g.parando) return g?.gid;
+  g.parando = true;
+  await g.gravador.parar();
+  const nomes = db.prepare('SELECT DISTINCT nome FROM trechos WHERE gravacao_id = ?').all(g.gid).map((t) => t.nome);
+  const antes = JSON.parse(db.prepare('SELECT participantes FROM gravacoes WHERE id = ?').get(g.gid)?.participantes || '[]');
+  db.prepare('UPDATE gravacoes SET fim = CURRENT_TIMESTAMP, participantes = ? WHERE id = ?')
+    .run(JSON.stringify([...new Set([...antes, ...nomes])]), g.gid);
+  gravadores.delete(fid);
+  await avisarSala(fid, { gravando: false });
+  processar(g.gid);   // já vai transformando em texto
+  return g.gid;
+}
+
 app.post('/frequencias/:id/gravacao/parar', autenticar, exigirMembro, async (req, res) => {
-  const f = req.frequencia;
-  const g = db.prepare('SELECT * FROM gravacoes WHERE frequencia_id = ? AND fim IS NULL').get(f.id);
-  if (!g) return erro(res, 404, 'Nenhuma gravação em andamento.');
-  try { await egress.stopEgress(g.egress_id); } catch (e) { console.error(e); }
-  const antes = JSON.parse(g.participantes || '[]');
-  const agora = await nomesNaSala(f.id);
-  const todos = [...new Set([...antes, ...agora])];
-  db.prepare(`UPDATE gravacoes SET fim = CURRENT_TIMESTAMP, participantes = ? WHERE id = ?`)
-    .run(JSON.stringify(todos), g.id);
-  await avisarSala(f.id, { gravando: false });
-  res.json({ id: g.id });
+  if (!gravadores.get(req.frequencia.id)) {
+    await avisarSala(req.frequencia.id, { gravando: false });
+    return erro(res, 404, 'Nenhuma gravação em andamento.');
+  }
+  res.json({ id: await encerrarGravacao(req.frequencia.id) });
 });
+
+const falasDe = (gid) => db.prepare(
+  "SELECT nome, hora, texto FROM trechos WHERE gravacao_id = ? AND texto <> '' ORDER BY hora, id",
+).all(gid);
+const faltaTexto = (gid) => Boolean(
+  db.prepare('SELECT 1 FROM trechos WHERE gravacao_id = ? AND texto IS NULL LIMIT 1').get(gid));
+
+// Áudio -> texto -> resumo. Continua de onde parou se algo falhar.
+function processar(gid) {
+  if (processos.has(gid)) return processos.get(gid);
+  const p = (async () => {
+    errosIa.delete(gid);
+    if (!iaConfigurada) throw new Error('Falta ligar a IA no servidor (chave GROQ_API_KEY).');
+    if (faltaTexto(gid)) {
+      if (!fs.existsSync(caminhoPcm(gid))) throw new Error('O áudio desta gravação não está mais no servidor.');
+      await transcrever(gid);
+    }
+    const g = db.prepare(
+      'SELECT g.*, f.nome AS frequencia FROM gravacoes g JOIN frequencias f ON f.id = g.frequencia_id WHERE g.id = ?',
+    ).get(gid);
+    const falas = falasDe(gid);
+    if (g && !g.alinhamento && falas.length) {
+      const a = await resumir({ falas, frequencia: g.frequencia, participantes: JSON.parse(g.participantes || '[]') });
+      db.prepare('UPDATE gravacoes SET alinhamento = ? WHERE id = ?').run(JSON.stringify(a), gid);
+    }
+  })()
+    .catch((e) => { console.error(e); errosIa.set(gid, String(e.message || e)); })
+    .finally(() => processos.delete(gid));
+  processos.set(gid, p);
+  return p;
+}
+const pendente = (g) => faltaTexto(g.id) || (!g.alinhamento && falasDe(g.id).length > 0);
 
 app.get('/frequencias/:id/gravacoes', autenticar, exigirMembro, (req, res) => {
   const lista = db.prepare(
@@ -316,37 +355,58 @@ function gravacaoDoUsuario(req, res, next) {
   next();
 }
 
-// link temporário (1 h) para ouvir a gravação
-app.get('/gravacoes/:gid/audio', autenticar, gravacaoDoUsuario, async (req, res) => {
-  if (!req.gravacao.fim) return erro(res, 409, 'A gravação ainda está em andamento.');
-  res.json({ url: await linkDoAudio(req.gravacao.arquivo) });
+// texto da conversa (o app consulta até ficar pronto)
+app.get('/gravacoes/:gid', autenticar, gravacaoDoUsuario, (req, res) => {
+  const g = req.gravacao;
+  if (g.fim && pendente(g) && !processos.has(g.id) && (req.query.tentar || !errosIa.has(g.id))) processar(g.id);
+  res.json({
+    id: g.id, frequencia: g.frequencia, inicio: g.inicio, fim: g.fim, iniciada_por: g.iniciada_por,
+    participantes: JSON.parse(g.participantes || '[]'),
+    status: !g.fim ? 'gravando' : processos.has(g.id) ? 'processando' : errosIa.has(g.id) ? 'erro' : 'pronta',
+    erro: errosIa.get(g.id) || null,
+    falas: falasDe(g.id),
+    alinhamento: g.alinhamento ? JSON.parse(g.alinhamento) : null,
+  });
 });
 
-// gera (ou reaproveita) o alinhamento e devolve o PDF
+// link temporário (1 h) para ouvir a gravação
+const links = new Map();
+app.get('/gravacoes/:gid/audio', autenticar, gravacaoDoUsuario, (req, res) => {
+  const { id, fim } = req.gravacao;
+  if (!fim) return erro(res, 409, 'A gravação ainda está em andamento.');
+  if (!fs.existsSync(caminhoPcm(id))) return erro(res, 404, 'O áudio não está mais no servidor. O texto continua disponível.');
+  const agora = Date.now();
+  for (const [k, v] of links) if (v.ate < agora) links.delete(k);
+  const chave = crypto.randomBytes(24).toString('hex');
+  links.set(chave, { id, ate: agora + 3_600_000 });
+  res.json({ url: `${req.protocol}://${req.get('host')}/ouvir/${chave}.wav` });
+});
+app.get('/ouvir/:chave.wav', (req, res) => {
+  const l = links.get(req.params.chave);
+  if (!l || l.ate < Date.now() || !fs.existsSync(caminhoPcm(l.id))) return erro(res, 404, 'Link vencido.');
+  res.type('audio/wav').send(lerWav(l.id));
+});
+
 app.get('/gravacoes/:gid/alinhamento.pdf', autenticar, gravacaoDoUsuario, async (req, res) => {
-  const g = req.gravacao;
-  if (!g.fim) return erro(res, 409, 'Pare a gravação antes de gerar o alinhamento.');
-  const participantes = JSON.parse(g.participantes || '[]');
+  const { id, fim } = req.gravacao;
+  if (!fim) return erro(res, 409, 'Pare a gravação antes de gerar o alinhamento.');
   try {
-    let transcricao = g.transcricao;
-    if (!transcricao) {
-      transcricao = await transcrever(g.arquivo);
-      db.prepare('UPDATE gravacoes SET transcricao = ? WHERE id = ?').run(transcricao, g.id);
-    }
-    let alinhamento = g.alinhamento && JSON.parse(g.alinhamento);
-    if (!alinhamento) {
-      alinhamento = await gerarAlinhamento({ transcricao, frequencia: g.frequencia, participantes });
-      db.prepare('UPDATE gravacoes SET alinhamento = ? WHERE id = ?').run(JSON.stringify(alinhamento), g.id);
-    }
-    const pdf = await gerarPdf({ frequencia: g.frequencia, gravacao: g, participantes, alinhamento, transcricao });
+    if (pendente(req.gravacao)) await processar(id);
+    const g = db.prepare('SELECT * FROM gravacoes WHERE id = ?').get(id);
+    const falas = falasDe(id);
+    if (!falas.length) return erro(res, 422, errosIa.get(id) || 'Nenhuma fala foi reconhecida nesta gravação.');
+    const pdf = await gerarPdf({
+      frequencia: req.gravacao.frequencia, gravacao: g, falas,
+      participantes: JSON.parse(g.participantes || '[]'),
+      alinhamento: g.alinhamento ? JSON.parse(g.alinhamento) : null,
+      avisoIa: errosIa.get(id),
+    });
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="alinhamento-${g.id}.pdf"`);
+    res.setHeader('Content-Disposition', `attachment; filename="alinhamento-${id}.pdf"`);
     res.send(pdf);
   } catch (e) {
     console.error(e);
-    const processando = /NoSuchKey|NotFound/i.test(String(e?.name || e?.message));
-    erro(res, processando ? 409 : 500,
-      processando ? 'A gravação ainda está sendo salva. Tente em 1 minuto.' : String(e.message || e));
+    erro(res, 500, 'Não foi possível gerar o PDF.');
   }
 });
 
@@ -375,5 +435,5 @@ ${APK_URL ? `<a class="b" href="${esc(APK_URL)}">Baixar o app (Android)</a>` : '
 
 app.listen(Number(PORT), () => {
   console.log(`${NOME_APP} – servidor na porta ${PORT}`);
-  console.log(`Gravação: ${gravacaoConfigurada ? 'ativada' : 'desativada (configure S3 no .env)'}`);
+  console.log(`IA (texto e resumo): ${iaConfigurada ? 'ativada' : 'desativada (falta GROQ_API_KEY)'}`);
 });

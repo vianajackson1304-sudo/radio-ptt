@@ -5,14 +5,14 @@
   "type": "module",
   "main": "index.js",
   "scripts": {
-    "start": "node index.js"
+    "start": "node index.js",
+    "test": "node teste.js"
   },
   "engines": {
     "node": ">=22.13"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "^3.650.0",
-    "@aws-sdk/s3-request-presigner": "^3.650.0",
+    "@livekit/rtc-node": "^1.2.0",
     "dotenv": "^16.4.5",
     "express": "^4.21.0",
     "livekit-server-sdk": "^2.7.0",

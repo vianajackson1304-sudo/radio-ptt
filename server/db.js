@@ -47,4 +47,18 @@ db.exec(`
     transcricao    TEXT,
     alinhamento    TEXT           -- JSON gerado pela IA
   );
+
+  -- cada fala da gravação: quem, quando, posição no áudio (segundos) e texto
+  CREATE TABLE IF NOT EXISTS trechos (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    gravacao_id  INTEGER NOT NULL REFERENCES gravacoes(id) ON DELETE CASCADE,
+    nome         TEXT NOT NULL,
+    hora         TEXT NOT NULL,
+    ini          REAL NOT NULL,
+    fim          REAL NOT NULL,
+    texto        TEXT
+  );
 `);
+
+// se o servidor reiniciou no meio de uma gravação, encerra o que ficou aberto
+db.exec('UPDATE gravacoes SET fim = CURRENT_TIMESTAMP WHERE fim IS NULL');

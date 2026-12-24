@@ -23,3 +23,5 @@ services:
         sync: false
       - key: LIVEKIT_API_SECRET
         sync: false
+      - key: GROQ_API_KEY
+        sync: false

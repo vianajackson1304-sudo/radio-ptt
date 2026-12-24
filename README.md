@@ -104,15 +104,20 @@ python3 configuracao_nativa/configurar_plataformas.py
 flutter build ipa
 ```
 
-## Gravação e PDF (opcional)
+## Gravação, texto e PDF
 
-1. **Armazenamento:** crie um bucket no Cloudflare R2 (tem plano grátis) ou na AWS S3 e
-   preencha as variáveis `S3_*` no `.env`.
-2. **Transcrição:** chave da OpenAI em `OPENAI_API_KEY`.
-3. **Alinhamento:** chave da Anthropic (console.anthropic.com) em `ANTHROPIC_API_KEY`.
+O próprio servidor grava: ele entra na frequência como participante invisível e guarda cada fala
+com o nome de quem falou. Para virar texto e resumo, crie uma chave grátis em
+**console.groq.com/keys** e cole em `GROQ_API_KEY` no Render. Sem a chave, o áudio é gravado, mas não vira texto.
 
-Sem essas chaves, o rádio funciona normalmente. Só os botões de gravar e de PDF avisam que não estão configurados.
-Esses serviços cobram por uso (centavos por conversa curta).
+No plano grátis do Render, o que está no servidor (cadastros, gravações e textos) se perde quando
+ele reinicia. O app guarda no celular os textos e PDFs que a pessoa já abriu.
+
+## Rádio sem internet
+
+Na tela **Frequências**, toque em **Rádio sem internet**. Todos precisam estar no mesmo Wi-Fi ou
+no roteador Wi-Fi (hotspot) de um dos celulares, e no mesmo canal. O alcance é o do Wi-Fi, e a voz
+não é criptografada pelo app nesse modo.
 
 **Atenção à lei (LGPD):** avise a equipe que as conversas podem ser gravadas. O app
 mostra o aviso "GRAVANDO" para todos, mas a regra de uso deve estar combinada por escrito.

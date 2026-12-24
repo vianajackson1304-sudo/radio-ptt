@@ -1,0 +1,27 @@
+# Confere o servidor (gravação, texto e PDF) a cada envio.
+name: Testar servidor
+
+on:
+  push:
+    paths: ['server/**', '.github/workflows/testar-servidor.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  teste:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install
+      - name: Ligar um LiveKit de teste
+        run: docker run -d --network host livekit/livekit-server --dev --bind 0.0.0.0 && sleep 5
+      - run: npm test
