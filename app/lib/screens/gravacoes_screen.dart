@@ -8,10 +8,13 @@ import 'conversa_screen.dart';
 
 /// Lista das gravações: ouvir, ler em texto e compartilhar em PDF.
 class GravacoesScreen extends StatefulWidget {
-  const GravacoesScreen({super.key, this.frequenciaId});
+  const GravacoesScreen({super.key, this.frequenciaId, this.comIa = false});
 
   /// Sem frequência: mostra só as conversas salvas no celular.
   final int? frequenciaId;
+
+  /// Com a IA ligada, tocar na gravação abre o texto; sem ela, toca o áudio.
+  final bool comIa;
 
   @override
   State<GravacoesScreen> createState() => _GravacoesScreenState();
@@ -67,10 +70,14 @@ class _GravacoesScreenState extends State<GravacoesScreen> {
     final pronta = g['fim'] != null;
     final pessoas = List<String>.from(g['participantes'] ?? const []);
     return ListTile(
-      leading: Icon(salva ? Icons.phone_android : Icons.article, color: corDestaque),
+      leading: Icon(salva ? Icons.phone_android : widget.comIa ? Icons.article : Icons.audiotrack, color: corDestaque),
       title: Text('${_data(g['inicio'] as String?)} → ${_data(g['fim'] as String?)}'),
       subtitle: Text(salva ? '${g['frequencia']} · ${pessoas.join(', ')}' : 'Por ${g['iniciada_por']} · ${pessoas.join(', ')}'),
-      onTap: pronta ? () => _abrir(g, salva) : null,
+      onTap: !pronta
+          ? null
+          : salva || widget.comIa
+              ? () => _abrir(g, salva)
+              : () => _ouvir(g['id'] as int),
       trailing: !pronta
           ? const Text('gravando', style: TextStyle(color: Colors.redAccent))
           : salva

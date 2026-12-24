@@ -64,6 +64,8 @@ class _RadioScreenState extends State<RadioScreen> {
   List<Map<String, dynamic>> get _membros =>
       List<Map<String, dynamic>>.from(_info?['membros'] ?? const []);
   String get _codigo => (_info?['codigo'] ?? '') as String;
+  /// A IA (texto, resumo e PDF) só aparece se estiver ligada no servidor.
+  bool get _temIa => _info?['ia'] == true;
   bool get _souDono => _info?['dono'] == Api.i.usuario?.matricula;
 
   Participant? _online(String matricula) {
@@ -173,8 +175,8 @@ class _RadioScreenState extends State<RadioScreen> {
         context: context,
         builder: (ctx) => AlertDialog(
           title: const Text('Gravar a conversa?'),
-          content: const Text('Todos na frequência verão o aviso "GRAVANDO". '
-              'Quando parar, a IA transforma a conversa em texto e você pode enviar em PDF.'),
+          content: Text('Todos na frequência verão o aviso "GRAVANDO". '
+              '${_temIa ? 'Quando parar, a IA transforma a conversa em texto e você pode enviar em PDF.' : 'Quando parar, o áudio fica em "Gravações" para ouvir.'}'),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
             FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Gravar')),
@@ -189,7 +191,9 @@ class _RadioScreenState extends State<RadioScreen> {
         final gid = await Api.i.pararGravacao(widget.frequenciaId);
         if (mounted && gid != null) {
           Navigator.of(context).push(MaterialPageRoute(
-            builder: (_) => ConversaScreen(inicial: {'id': gid, 'status': 'processando'}),
+            builder: (_) => _temIa
+                ? ConversaScreen(inicial: {'id': gid, 'status': 'processando'})
+                : GravacoesScreen(frequenciaId: widget.frequenciaId),
           ));
         }
       } else {
@@ -227,10 +231,10 @@ class _RadioScreenState extends State<RadioScreen> {
             onPressed: _radio.conectado ? _abrirVideo : null,
           ),
           IconButton(
-            tooltip: 'Gravações e alinhamentos',
-            icon: const Icon(Icons.description),
+            tooltip: 'Gravações',
+            icon: const Icon(Icons.library_music),
             onPressed: () => Navigator.of(context).push(MaterialPageRoute(
-              builder: (_) => GravacoesScreen(frequenciaId: widget.frequenciaId),
+              builder: (_) => GravacoesScreen(frequenciaId: widget.frequenciaId, comIa: _temIa),
             )),
           ),
         ],

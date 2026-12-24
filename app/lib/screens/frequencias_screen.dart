@@ -5,7 +5,6 @@ import '../config.dart';
 import '../main.dart';
 import '../services/api.dart';
 import 'cadastro_screen.dart';
-import 'gravacoes_screen.dart';
 import 'radio_local_screen.dart';
 import 'radio_screen.dart';
 
@@ -127,9 +126,6 @@ class _FrequenciasScreenState extends State<FrequenciasScreen> {
           PopupMenuButton<String>(
             onSelected: (v) {
               if (v == 'sair') _sair();
-              if (v == 'salvas') {
-                Navigator.of(context).push(MaterialPageRoute(builder: (_) => const GravacoesScreen()));
-              }
             },
             itemBuilder: (_) => [
               PopupMenuItem(enabled: false, child: Text('${u?.nome ?? ''} · ${u?.matricula ?? ''}')),
@@ -137,7 +133,6 @@ class _FrequenciasScreenState extends State<FrequenciasScreen> {
                 enabled: false,
                 child: Text('$nomeApp · $creditos', style: TextStyle(fontSize: 12)),
               ),
-              const PopupMenuItem(value: 'salvas', child: Text('Conversas salvas no celular')),
               const PopupMenuItem(value: 'sair', child: Text('Sair da conta')),
             ],
           ),
