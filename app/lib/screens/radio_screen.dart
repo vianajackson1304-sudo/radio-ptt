@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:livekit_client/livekit_client.dart' show Participant;
 import 'package:share_plus/share_plus.dart';
@@ -6,7 +8,9 @@ import '../config.dart';
 import '../main.dart';
 import '../services/api.dart';
 import '../services/radio_service.dart';
+import 'conversa_screen.dart';
 import 'gravacoes_screen.dart';
+import 'video_screen.dart';
 
 /// A tela do rádio: membros, botão PTT, gravação e convites.
 class RadioScreen extends StatefulWidget {
@@ -22,6 +26,7 @@ class _RadioScreenState extends State<RadioScreen> {
   Map<String, dynamic>? _info;
   bool _travado = false; // modo "mãos livres": toca uma vez para falar, outra para parar
   bool _mudandoGravacao = false;
+  Timer? _acordado;
 
   @override
   void initState() {
@@ -29,6 +34,10 @@ class _RadioScreenState extends State<RadioScreen> {
     _radio.addListener(_atualizar);
     _carregarInfo();
     _radio.conectar();
+    // enquanto grava, não deixa o servidor grátis "dormir"
+    _acordado = Timer.periodic(const Duration(minutes: 2), (_) {
+      if (_radio.gravando) _carregarInfo(silencioso: true);
+    });
   }
 
   void _atualizar() {
@@ -37,17 +46,18 @@ class _RadioScreenState extends State<RadioScreen> {
 
   @override
   void dispose() {
+    _acordado?.cancel();
     _radio.removeListener(_atualizar);
     _radio.dispose();
     super.dispose();
   }
 
-  Future<void> _carregarInfo() async {
+  Future<void> _carregarInfo({bool silencioso = false}) async {
     try {
       final i = await Api.i.frequencia(widget.frequenciaId);
       if (mounted) setState(() => _info = i);
     } catch (e) {
-      if (mounted) aviso(context, '$e');
+      if (mounted && !silencioso) aviso(context, '$e');
     }
   }
 
@@ -65,7 +75,7 @@ class _RadioScreenState extends State<RadioScreen> {
 
   // ---------- PTT ----------
   Future<void> _pttDown() async {
-    if (_travado) return;
+    if (_travado || _radio.noVideo) return;
     final ok = await _radio.apertar();
     if (!ok && mounted) aviso(context, 'Canal ocupado: ${_radio.falandoAgora?.name ?? 'alguém'} está falando.');
   }
@@ -164,7 +174,7 @@ class _RadioScreenState extends State<RadioScreen> {
         builder: (ctx) => AlertDialog(
           title: const Text('Gravar a conversa?'),
           content: const Text('Todos na frequência verão o aviso "GRAVANDO". '
-              'Depois você pode gerar o alinhamento em PDF.'),
+              'Quando parar, a IA transforma a conversa em texto e você pode enviar em PDF.'),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
             FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Gravar')),
@@ -176,8 +186,12 @@ class _RadioScreenState extends State<RadioScreen> {
     setState(() => _mudandoGravacao = true);
     try {
       if (_radio.gravando) {
-        await Api.i.pararGravacao(widget.frequenciaId);
-        if (mounted) aviso(context, 'Gravação salva. Abra "Gravações" para gerar o PDF.');
+        final gid = await Api.i.pararGravacao(widget.frequenciaId);
+        if (mounted && gid != null) {
+          Navigator.of(context).push(MaterialPageRoute(
+            builder: (_) => ConversaScreen(inicial: {'id': gid, 'status': 'processando'}),
+          ));
+        }
       } else {
         await Api.i.iniciarGravacao(widget.frequenciaId);
       }
@@ -186,6 +200,13 @@ class _RadioScreenState extends State<RadioScreen> {
     } finally {
       if (mounted) setState(() => _mudandoGravacao = false);
     }
+  }
+
+  void _abrirVideo() {
+    if (_radio.transmitindo) _radio.soltar();
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => VideoScreen(radio: _radio, titulo: '${_info?['nome'] ?? 'Frequência'}'),
+    ));
   }
 
   // ---------- interface ----------
@@ -200,6 +221,11 @@ class _RadioScreenState extends State<RadioScreen> {
             Text('Código $_codigo', style: const TextStyle(fontSize: 12, color: Colors.white60)),
         ]),
         actions: [
+          IconButton(
+            tooltip: 'Chamada de vídeo',
+            icon: Icon(Icons.videocam, color: _radio.videoAtivo ? Colors.greenAccent : null),
+            onPressed: _radio.conectado ? _abrirVideo : null,
+          ),
           IconButton(
             tooltip: 'Gravações e alinhamentos',
             icon: const Icon(Icons.description),
@@ -217,6 +243,16 @@ class _RadioScreenState extends State<RadioScreen> {
             padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 16),
             child: Text('● GRAVANDO${_radio.gravandoPor != null ? ' (por ${_radio.gravandoPor})' : ''}',
                 textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.bold)),
+          ),
+        if (_radio.videoAtivo && !_radio.noVideo)
+          Material(
+            color: Colors.green.shade800,
+            child: ListTile(
+              leading: const Icon(Icons.videocam),
+              title: const Text('Chamada de vídeo em andamento'),
+              trailing: const Text('ENTRAR', style: TextStyle(fontWeight: FontWeight.bold)),
+              onTap: _abrirVideo,
+            ),
           ),
         if (_radio.erro != null)
           MaterialBanner(
@@ -253,7 +289,7 @@ class _RadioScreenState extends State<RadioScreen> {
             style: const TextStyle(fontSize: 16, color: Colors.white70),
           ),
         ),
-        _botaoPtt(falando != null),
+        _botaoPtt(_radio.canalOcupado),
         const SizedBox(height: 12),
         SafeArea(
           top: false,

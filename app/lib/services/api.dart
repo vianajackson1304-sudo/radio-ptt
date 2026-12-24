@@ -1,9 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
-import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../config.dart';
@@ -79,11 +77,21 @@ class Api {
     usuario = null;
     final p = await SharedPreferences.getInstance();
     await p.remove('token');
+    await p.remove('frequencias');
   }
 
   // ---- frequências ----
-  Future<List<Map<String, dynamic>>> frequencias() async =>
-      List<Map<String, dynamic>>.from((await _get('/frequencias'))['frequencias']);
+  Future<List<Map<String, dynamic>>> frequencias() async {
+    final lista = List<Map<String, dynamic>>.from((await _get('/frequencias'))['frequencias']);
+    final p = await SharedPreferences.getInstance();
+    await p.setString('frequencias', jsonEncode(lista)); // para mostrar sem internet
+    return lista;
+  }
+
+  Future<List<Map<String, dynamic>>> frequenciasSalvas() async {
+    final t = (await SharedPreferences.getInstance()).getString('frequencias');
+    return t == null ? [] : List<Map<String, dynamic>>.from(jsonDecode(t));
+  }
 
   Future<Map<String, dynamic>> criarFrequencia(String nome) => _post('/frequencias', {'nome': nome});
 
@@ -102,24 +110,25 @@ class Api {
 
   // ---- gravação ----
   Future<void> iniciarGravacao(int id) => _post('/frequencias/$id/gravacao/iniciar', {});
-  Future<void> pararGravacao(int id) => _post('/frequencias/$id/gravacao/parar', {});
+  Future<int?> pararGravacao(int id) async =>
+      (await _post('/frequencias/$id/gravacao/parar', {}))['id'] as int?;
 
   Future<List<Map<String, dynamic>>> gravacoes(int id) async =>
       List<Map<String, dynamic>>.from((await _get('/frequencias/$id/gravacoes'))['gravacoes']);
 
   Future<String> linkAudio(int gid) async => (await _get('/gravacoes/$gid/audio'))['url'] as String;
 
-  /// Baixa o PDF de alinhamento e devolve o caminho do arquivo salvo.
-  Future<String> baixarAlinhamento(int gid) async {
+  /// Texto e resumo da conversa.
+  Future<Map<String, dynamic>> conversa(int gid, {bool tentar = false}) =>
+      _get('/gravacoes/$gid${tentar ? '?tentar=1' : ''}');
+
+  /// Baixa o PDF de alinhamento e guarda no celular.
+  Future<void> baixarAlinhamento(int gid, File destino) async {
     final r = await http
         .get(Uri.parse('$servidorUrl/gravacoes/$gid/alinhamento.pdf'), headers: _headers())
         .timeout(const Duration(minutes: 3));
     if (r.statusCode != 200) throw _erroDe(r);
-    final Uint8List bytes = r.bodyBytes;
-    final dir = await getTemporaryDirectory();
-    final arq = File('${dir.path}/alinhamento-$gid.pdf');
-    await arq.writeAsBytes(bytes);
-    return arq.path;
+    await destino.writeAsBytes(r.bodyBytes);
   }
 
   String linkConvite(String codigo) => '$servidorUrl/convite/$codigo';

@@ -6,8 +6,8 @@ name: Gerar APK
 
 on:
   push:
-    branches: [main]
-    paths: ['app/**', '.github/workflows/**']
+    branches: [main, gravacao-ia-video]
+    paths: ['app/**', '.github/workflows/gerar-apk.yml']
   workflow_dispatch:
 
 permissions:
@@ -37,6 +37,9 @@ jobs:
           flutter create --platforms=android,ios --org br.com.radioptt --project-name radio_ptt .
           python3 configuracao_nativa/configurar_plataformas.py
           flutter pub get
+
+      - name: Procurar erros no código
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings lib
 
       # Um APK por tipo de processador: arquivo bem menor e download rápido.
       - name: Compilar APK
@@ -72,9 +75,12 @@ jobs:
       - name: Publicar em Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: Rádio PTT v1.0.${{ github.run_number }}
-          make_latest: true
+          # main = versão da equipe; outros ramos = versão de teste (não muda o link da equipe)
+          tag_name: ${{ github.ref_name == 'main' && format('v1.1.{0}', github.run_number) || format('teste-{0}', github.run_number) }}
+          target_commitish: ${{ github.sha }}
+          name: Rádio PTT ${{ github.ref_name == 'main' && 'v1.1' || 'TESTE' }}.${{ github.run_number }}
+          prerelease: ${{ github.ref_name != 'main' }}
+          make_latest: ${{ github.ref_name == 'main' }}
           files: |
             app/radio-ptt.apk
             app/radio-ptt-32bits.apk

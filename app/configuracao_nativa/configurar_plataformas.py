@@ -24,15 +24,70 @@ if manifest.exists():
         "android.permission.ACCESS_NETWORK_STATE",
         "android.permission.BLUETOOTH_CONNECT",
         "android.permission.WAKE_LOCK",
+        "android.permission.CAMERA",
+        "android.permission.ACCESS_WIFI_STATE",
+        "android.permission.CHANGE_WIFI_MULTICAST_STATE",
+        "android.permission.CHANGE_NETWORK_STATE",
     ]
     novas = "".join(
         f'    <uses-permission android:name="{p}"/>\n' for p in permissoes if p not in xml
     )
+    if "android.hardware.camera" not in xml:
+        novas += '    <uses-feature android:name="android.hardware.camera" android:required="false"/>\n'
     if novas:
         xml = re.sub(r"(<manifest[^>]*>\n?)", r"\1" + novas, xml, count=1)
     xml = re.sub(r'android:label="[^"]*"', f'android:label="{NOME_APP}"', xml, count=1)
     manifest.write_text(xml, encoding="utf-8")
     print("Android: AndroidManifest.xml ajustado")
+
+# Rádio sem internet: mantém o app no Wi-Fi mesmo quando ele não tem internet
+for atividade in (raiz / "android/app/src/main/kotlin").rglob("MainActivity.kt"):
+    pacote = re.search(r"^package .*$", atividade.read_text(encoding="utf-8"), re.M).group(0)
+    atividade.write_text(pacote + """
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.wifi.WifiManager
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+
+class MainActivity : FlutterActivity() {
+    private var trava: WifiManager.MulticastLock? = null
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "radio_ptt/rede")
+            .setMethodCallHandler { call, result ->
+                val redes = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                when (call.method) {
+                    "usarWifi" -> {
+                        @Suppress("DEPRECATION")
+                        val wifi = redes.allNetworks.firstOrNull {
+                            redes.getNetworkCapabilities(it)
+                                ?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+                        }
+                        if (wifi != null) redes.bindProcessToNetwork(wifi)
+                        if (trava == null) {
+                            val w = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+                            trava = w.createMulticastLock("radio_ptt").apply { setReferenceCounted(false) }
+                        }
+                        trava?.acquire()
+                        result.success(wifi != null)
+                    }
+                    "soltarWifi" -> {
+                        redes.bindProcessToNetwork(null)
+                        trava?.release()
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+}
+""", encoding="utf-8")
+    print("Android: MainActivity.kt com o rádio local")
 
 # Regras para a otimização da versão final não remover o motor de áudio (WebRTC)
 proguard = raiz / "android/app/proguard-rules.pro"
@@ -59,6 +114,8 @@ if plist_path.exists():
         plist = plistlib.load(f)
     plist["CFBundleDisplayName"] = NOME_APP
     plist["NSMicrophoneUsageDescription"] = "O microfone é usado para você falar na frequência (PTT)."
+    plist["NSCameraUsageDescription"] = "A câmera é usada nas chamadas de vídeo da frequência."
+    plist["NSLocalNetworkUsageDescription"] = "Usada para falar com a equipe pelo Wi-Fi, sem internet."
     modos = set(plist.get("UIBackgroundModes", []))
     modos.update({"audio", "voip"})
     plist["UIBackgroundModes"] = sorted(modos)
@@ -76,7 +133,7 @@ if podfile.exists():
             "flutter_additional_ios_build_settings(target)",
             "flutter_additional_ios_build_settings(target)\n"
             "    target.build_configurations.each do |config|\n"
-            "      config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] ||= ['$(inherited)', 'PERMISSION_MICROPHONE=1']\n"
+            "      config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] ||= ['$(inherited)', 'PERMISSION_MICROPHONE=1', 'PERMISSION_CAMERA=1']\n"
             "    end",
         )
     podfile.write_text(txt, encoding="utf-8")

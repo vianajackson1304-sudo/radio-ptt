@@ -5,6 +5,8 @@ import '../config.dart';
 import '../main.dart';
 import '../services/api.dart';
 import 'cadastro_screen.dart';
+import 'gravacoes_screen.dart';
+import 'radio_local_screen.dart';
 import 'radio_screen.dart';
 
 /// Lista das frequências da pessoa, criar nova e entrar com código.
@@ -31,7 +33,10 @@ class _FrequenciasScreenState extends State<FrequenciasScreen> {
       _lista = await Api.i.frequencias();
     } catch (e) {
       if (e is ApiErro && e.status == 401) return _sair();
-      if (mounted) aviso(context, e is ApiErro ? e.mensagem : 'Sem conexão com o servidor.');
+      if (_lista.isEmpty) _lista = await Api.i.frequenciasSalvas();
+      if (mounted) {
+        aviso(context, e is ApiErro ? e.mensagem : 'Sem conexão. Você ainda pode usar o "Rádio sem internet".');
+      }
     } finally {
       if (mounted) setState(() => _carregando = false);
     }
@@ -87,6 +92,12 @@ class _FrequenciasScreenState extends State<FrequenciasScreen> {
         .then((_) => _carregar());
   }
 
+  Future<void> _semInternet() async {
+    final canal = await _perguntar('Rádio sem internet', 'Canal (ex.: 333), igual para todos', maiusculas: true);
+    if (canal == null || canal.isEmpty || !mounted) return;
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => RadioLocalScreen(canal: canal)));
+  }
+
   void _convidarParaApp() {
     Share.share(
       'Baixe o $nomeApp para falar com a equipe pelo rádio do celular:\n'
@@ -114,13 +125,19 @@ class _FrequenciasScreenState extends State<FrequenciasScreen> {
         actions: [
           IconButton(tooltip: 'Enviar o app para a equipe', icon: const Icon(Icons.share), onPressed: _convidarParaApp),
           PopupMenuButton<String>(
-            onSelected: (v) => v == 'sair' ? _sair() : null,
+            onSelected: (v) {
+              if (v == 'sair') _sair();
+              if (v == 'salvas') {
+                Navigator.of(context).push(MaterialPageRoute(builder: (_) => const GravacoesScreen()));
+              }
+            },
             itemBuilder: (_) => [
               PopupMenuItem(enabled: false, child: Text('${u?.nome ?? ''} · ${u?.matricula ?? ''}')),
               const PopupMenuItem(
                 enabled: false,
                 child: Text('$nomeApp · $creditos', style: TextStyle(fontSize: 12)),
               ),
+              const PopupMenuItem(value: 'salvas', child: Text('Conversas salvas no celular')),
               const PopupMenuItem(value: 'sair', child: Text('Sair da conta')),
             ],
           ),
@@ -159,7 +176,16 @@ class _FrequenciasScreenState extends State<FrequenciasScreen> {
       bottomNavigationBar: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(16),
-          child: Row(children: [
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            SizedBox(
+              width: double.infinity,
+              child: TextButton.icon(
+                onPressed: _semInternet,
+                icon: const Icon(Icons.wifi_tethering),
+                label: const Text('Rádio sem internet (Wi-Fi local)'),
+              ),
+            ),
+            Row(children: [
             Expanded(
               child: OutlinedButton.icon(
                 onPressed: _entrarComCodigo,
@@ -176,6 +202,7 @@ class _FrequenciasScreenState extends State<FrequenciasScreen> {
                 label: const Text('Nova frequência'),
               ),
             ),
+            ]),
           ]),
         ),
       ),

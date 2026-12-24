@@ -1,7 +1,7 @@
 name: radio_ptt
 description: Rádio PTT para equipes pequenas.
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.1.0+1
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -16,6 +16,8 @@ dependencies:
   url_launcher: ^6.3.0
   path_provider: ^2.1.0
   permission_handler: ^11.3.0
+  record: '>=6.0.0 <8.0.0'
+  flutter_pcm_sound: ^3.1.0
 
 dev_dependencies:
   flutter_test:
