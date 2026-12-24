@@ -6,6 +6,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { RoomServiceClient } from 'livekit-server-sdk';
 import { AudioFrame, AudioSource, LocalAudioTrack, Room, TrackPublishOptions, TrackSource } from '@livekit/rtc-node';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'radio-'));
@@ -48,6 +49,7 @@ http.createServer(async (req, res) => {
 
 await import('./index.js');
 const base = 'http://127.0.0.1:3999';
+const salas = new RoomServiceClient('http://127.0.0.1:7880', 'devkey', 'secret');
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
 async function api(metodo, rota, token, body) {
   const r = await fetch(base + rota, {
@@ -65,19 +67,20 @@ async function conectar(token, fid) {
   const room = new Room(); await room.connect(t.url, t.token, { autoSubscribe: false, dynacast: false });
   const fonte = new AudioSource(16000, 1);
   const faixa = LocalAudioTrack.createAudioTrack('mic', fonte);
-  await room.localParticipant.publishTrack(faixa, new TrackPublishOptions({ source: TrackSource.SOURCE_MICROPHONE }));
-  await faixa.mute();
+  const pub = await room.localParticipant.publishTrack(faixa, new TrackPublishOptions({ source: TrackSource.SOURCE_MICROPHONE }));
+  const mudo = (m) => salas.mutePublishedTrack(`freq-${fid}`, room.localParticipant.identity, pub.sid, m);
+  await mudo(true);
   return {
     room,
     async falar(seg, hz) {
-      await faixa.unmute();
+      await mudo(false); await dormir(150);
       for (let q = 0; q < seg * 50; q++) {
         const d = new Int16Array(320);
         for (let k = 0; k < 320; k++) d[k] = 9000 * Math.sin((2 * Math.PI * hz * (q * 320 + k)) / 16000);
         await fonte.captureFrame(new AudioFrame(d, 16000, 1, 320));
       }
       await fonte.waitForPlayout();
-      await faixa.mute();
+      await mudo(true);
     },
   };
 }

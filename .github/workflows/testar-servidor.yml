@@ -23,5 +23,10 @@ jobs:
           node-version: '22'
       - run: npm install
       - name: Ligar um LiveKit de teste
-        run: docker run -d --network host livekit/livekit-server --dev --bind 0.0.0.0 && sleep 5
+        run: >-
+          docker run -d --network host -e LIVEKIT_CONFIG='{"room":{"enable_remote_unmute":true}}' livekit/livekit-server --dev --bind 0.0.0.0 && sleep 5
       - run: npm test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pdf-de-teste
+          path: server/teste.pdf
