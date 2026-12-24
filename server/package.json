@@ -6,7 +6,7 @@
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
-    "test": "node teste.js"
+    "test": "node teste-login.js && node teste.js"
   },
   "engines": {
     "node": ">=22.13"

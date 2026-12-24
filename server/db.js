@@ -11,27 +11,26 @@ db.exec(`
     matricula  TEXT PRIMARY KEY,
     nome       TEXT NOT NULL,
     pin_hash   TEXT NOT NULL,
-    criado_em  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    criado_em  INTEGER NOT NULL
   );
 
-  CREATE TABLE IF NOT EXISTS sessoes (
-    token      TEXT PRIMARY KEY,
-    matricula  TEXT NOT NULL REFERENCES usuarios(matricula) ON DELETE CASCADE,
-    criado_em  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-  );
+  -- crachás de quem tocou em "Sair da conta"
+  CREATE TABLE IF NOT EXISTS revogados (id TEXT PRIMARY KEY);
 
   CREATE TABLE IF NOT EXISTS frequencias (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     nome       TEXT NOT NULL,
     codigo     TEXT NOT NULL UNIQUE,
-    dono       TEXT NOT NULL REFERENCES usuarios(matricula),
+    dono       TEXT NOT NULL,
     criado_em  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
 
   CREATE TABLE IF NOT EXISTS membros (
     frequencia_id INTEGER NOT NULL REFERENCES frequencias(id) ON DELETE CASCADE,
-    matricula     TEXT NOT NULL REFERENCES usuarios(matricula) ON DELETE CASCADE,
-    entrou_em     TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    matricula     TEXT NOT NULL,
+    nome          TEXT NOT NULL,
+    ativo         INTEGER NOT NULL DEFAULT 1,   -- 0 = saiu ou foi removido
+    mudou_em      INTEGER NOT NULL,             -- a mudança mais recente vale
     PRIMARY KEY (frequencia_id, matricula)
   );
 

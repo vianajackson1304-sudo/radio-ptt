@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import { AccessToken, RoomServiceClient } from 'livekit-server-sdk';
 import { db } from './db.js';
 import { iaConfigurada, transcrever, resumir, gerarPdf } from './alinhamento.js';
+import { abrir, lacrar } from './cracha.js';
 import { Gravador, caminhoPcm, lerWav } from './gravador.js';
 
 // Limpa espaços e quebras de linha que entram ao colar os valores.
@@ -69,22 +70,31 @@ const registrarFalha = (ip) => tentativas.set(ip, [...(tentativas.get(ip) || [])
 // ---------- app ----------
 const app = express();
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '20kb' }));
+app.use(express.json({ limit: '200kb' }));
 
 function autenticar(req, res, next) {
-  const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
-  const s = token && db.prepare(
-    `SELECT u.matricula, u.nome FROM sessoes s JOIN usuarios u USING(matricula) WHERE s.token = ?`,
-  ).get(token);
-  if (!s) return erro(res, 401, 'Sessão expirada. Entre novamente.');
-  req.usuario = s;
+  const c = abrir('pessoa', (req.headers.authorization || '').replace(/^Bearer\s+/i, ''));
+  const negar = () => erro(res, 401, 'Sessão expirada. Entre novamente.');
+  if (!c || db.prepare('SELECT 1 FROM revogados WHERE id = ?').get(c.id)) return negar();
+  let u = db.prepare('SELECT * FROM usuarios WHERE matricula = ?').get(c.matricula);
+  // Banco vazio depois de reiniciar: recria pelo crachá. Se outra pessoa se cadastrou
+  // com a mesma matrícula nesse meio-tempo, vale o cadastro mais antigo.
+  if (!u || (u.pin_hash !== c.pin_hash && c.criado_em < u.criado_em)) {
+    db.prepare(`INSERT INTO usuarios (matricula, nome, pin_hash, criado_em) VALUES (?, ?, ?, ?)
+      ON CONFLICT(matricula) DO UPDATE SET nome = excluded.nome, pin_hash = excluded.pin_hash, criado_em = excluded.criado_em`)
+      .run(c.matricula, c.nome, c.pin_hash, c.criado_em);
+    u = c;
+  }
+  if (u.pin_hash !== c.pin_hash) return negar();
+  req.cracha = c;
+  req.usuario = { matricula: u.matricula, nome: u.nome };
   next();
 }
 
 function exigirMembro(req, res, next) {
   const f = db.prepare(
     `SELECT f.* FROM frequencias f JOIN membros m ON m.frequencia_id = f.id
-     WHERE f.id = ? AND m.matricula = ?`,
+     WHERE f.id = ? AND m.matricula = ? AND m.ativo = 1`,
   ).get(Number(req.params.id), req.usuario.matricula);
   if (!f) return erro(res, 404, 'Frequência não encontrada.');
   req.frequencia = f;
@@ -93,9 +103,38 @@ function exigirMembro(req, res, next) {
 
 function membrosDe(id) {
   return db.prepare(
-    `SELECT u.matricula, u.nome FROM membros m JOIN usuarios u USING(matricula)
-     WHERE m.frequencia_id = ? ORDER BY u.nome`,
+    `SELECT m.matricula, COALESCE(u.nome, m.nome) AS nome FROM membros m LEFT JOIN usuarios u USING(matricula)
+     WHERE m.frequencia_id = ? AND m.ativo = 1 ORDER BY 2`,
   ).all(id);
+}
+
+const mudarMembro = db.prepare(
+  `INSERT INTO membros (frequencia_id, matricula, nome, ativo, mudou_em) VALUES (?, ?, ?, ?, ?)
+   ON CONFLICT(frequencia_id, matricula) DO UPDATE
+     SET nome = excluded.nome, ativo = excluded.ativo, mudou_em = excluded.mudou_em
+     WHERE excluded.mudou_em > membros.mudou_em`);
+const definirMembro = (fid, u, ativo) => {
+  const antes = db.prepare('SELECT mudou_em FROM membros WHERE frequencia_id = ? AND matricula = ?').get(fid, u.matricula);
+  mudarMembro.run(fid, u.matricula, u.nome, ativo ? 1 : 0, Math.max(Date.now(), (antes?.mudou_em || 0) + 1));
+};
+
+/** Crachá da frequência: nome, código e quem faz parte. */
+function crachaDaFrequencia(f) {
+  const membros = db.prepare(
+    `SELECT m.matricula, COALESCE(u.nome, m.nome) AS nome, m.ativo, m.mudou_em
+     FROM membros m LEFT JOIN usuarios u USING(matricula) WHERE m.frequencia_id = ?`,
+  ).all(f.id);
+  return lacrar('frequencia', { id: f.id, nome: f.nome, codigo: f.codigo, dono: f.dono, membros });
+}
+
+function restaurarFrequencia(c) {
+  const mesma = db.prepare('SELECT id, codigo FROM frequencias WHERE id = ? OR codigo = ?').all(c.id, c.codigo);
+  if (!mesma.length) {
+    db.prepare('INSERT INTO frequencias (id, nome, codigo, dono) VALUES (?, ?, ?, ?)').run(c.id, c.nome, c.codigo, c.dono);
+  } else if (mesma.length > 1 || mesma[0].id !== c.id || mesma[0].codigo !== c.codigo) {
+    return;
+  }
+  for (const m of c.membros) mudarMembro.run(c.id, m.matricula, m.nome, m.ativo, m.mudou_em);
 }
 
 // Opcional: coloque o APK em server/publico/radio-ptt.apk e use
@@ -134,32 +173,45 @@ app.post('/cadastro', (req, res) => {
     }
   } else {
     if (!nome) return erro(res, 400, 'Informe seu nome.');
-    db.prepare('INSERT INTO usuarios (matricula, nome, pin_hash) VALUES (?, ?, ?)').run(matricula, nome, hashPin(pin));
-    u = { matricula, nome };
+    u = { matricula, nome, pin_hash: hashPin(pin), criado_em: Date.now() };
+    db.prepare('INSERT INTO usuarios (matricula, nome, pin_hash, criado_em) VALUES (?, ?, ?, ?)')
+      .run(u.matricula, u.nome, u.pin_hash, u.criado_em);
   }
 
-  const token = crypto.randomBytes(32).toString('hex');
-  db.prepare('INSERT INTO sessoes (token, matricula) VALUES (?, ?)').run(token, matricula);
+  const token = lacrar('pessoa', {
+    id: crypto.randomBytes(12).toString('hex'),
+    matricula: u.matricula, nome: u.nome, pin_hash: u.pin_hash, criado_em: u.criado_em,
+  });
   res.json({ token, usuario: { matricula: u.matricula, nome: u.nome } });
 });
 
 app.post('/sair', autenticar, (req, res) => {
-  const token = req.headers.authorization.replace(/^Bearer\s+/i, '');
-  db.prepare('DELETE FROM sessoes WHERE token = ?').run(token);
+  db.prepare('INSERT OR IGNORE INTO revogados (id) VALUES (?)').run(req.cracha.id);
   res.json({ ok: true });
 });
 
 app.get('/eu', autenticar, (req, res) => res.json({ usuario: req.usuario, apkUrl: APK_URL }));
 
 // ----- frequências -----
-app.get('/frequencias', autenticar, (req, res) => {
+function listar(req, res) {
   const lista = db.prepare(
     `SELECT f.id, f.nome, f.codigo, f.dono,
-       (SELECT COUNT(*) FROM membros WHERE frequencia_id = f.id) AS total
+       (SELECT COUNT(*) FROM membros WHERE frequencia_id = f.id AND ativo = 1) AS total
      FROM frequencias f JOIN membros m ON m.frequencia_id = f.id
-     WHERE m.matricula = ? ORDER BY f.nome`,
+     WHERE m.matricula = ? AND m.ativo = 1 ORDER BY f.nome`,
   ).all(req.usuario.matricula);
-  res.json({ frequencias: lista, maxPessoas });
+  res.json({ frequencias: lista.map((f) => ({ ...f, cracha: crachaDaFrequencia(f) })), maxPessoas });
+}
+app.get('/frequencias', autenticar, listar);
+
+// O app manda os crachás guardados e recebe a lista atualizada.
+app.post('/frequencias/restaurar', autenticar, (req, res) => {
+  const crachas = Array.isArray(req.body?.crachas) ? req.body.crachas.slice(0, 50) : [];
+  for (const texto of crachas) {
+    const c = abrir('frequencia', texto);
+    if (c?.membros?.some((m) => m.matricula === req.usuario.matricula)) restaurarFrequencia(c);
+  }
+  listar(req, res);
 });
 
 app.post('/frequencias', autenticar, (req, res) => {
@@ -169,22 +221,22 @@ app.post('/frequencias', autenticar, (req, res) => {
   do codigo = novoCodigo();
   while (db.prepare('SELECT 1 FROM frequencias WHERE codigo = ?').get(codigo));
 
-  const { lastInsertRowid } = db.prepare(
-    'INSERT INTO frequencias (nome, codigo, dono) VALUES (?, ?, ?)',
-  ).run(nome, codigo, req.usuario.matricula);
-  db.prepare('INSERT INTO membros (frequencia_id, matricula) VALUES (?, ?)').run(lastInsertRowid, req.usuario.matricula);
-  res.json({ id: Number(lastInsertRowid), nome, codigo });
+  // número sorteado: não se repete mesmo que o banco comece do zero
+  const id = crypto.randomInt(1, 2 ** 47);
+  db.prepare('INSERT INTO frequencias (id, nome, codigo, dono) VALUES (?, ?, ?, ?)').run(id, nome, codigo, req.usuario.matricula);
+  definirMembro(id, req.usuario, true);
+  res.json({ id, nome, codigo });
 });
 
 // entrar com o código recebido
 app.post('/frequencias/entrar', autenticar, (req, res) => {
   const codigo = String(req.body?.codigo || '').trim().toUpperCase();
   const f = db.prepare('SELECT * FROM frequencias WHERE codigo = ?').get(codigo);
-  if (!f) return erro(res, 404, 'Código não encontrado.');
-  const ja = db.prepare('SELECT 1 FROM membros WHERE frequencia_id = ? AND matricula = ?').get(f.id, req.usuario.matricula);
+  if (!f) return erro(res, 404, 'Código não encontrado. Confira o código ou peça para alguém da equipe abrir a frequência e tente de novo.');
+  const ja = db.prepare('SELECT 1 FROM membros WHERE frequencia_id = ? AND matricula = ? AND ativo = 1').get(f.id, req.usuario.matricula);
   if (!ja) {
     if (membrosDe(f.id).length >= maxPessoas) return erro(res, 403, `Frequência cheia (máx. ${maxPessoas}).`);
-    db.prepare('INSERT INTO membros (frequencia_id, matricula) VALUES (?, ?)').run(f.id, req.usuario.matricula);
+    definirMembro(f.id, req.usuario, true);
   }
   res.json({ id: f.id, nome: f.nome, codigo: f.codigo });
 });
@@ -205,7 +257,7 @@ app.post('/frequencias/:id/membros', autenticar, exigirMembro, (req, res) => {
   const membros = membrosDe(req.frequencia.id);
   if (membros.some((m) => m.matricula === matricula)) return res.json({ membros });
   if (membros.length >= maxPessoas) return erro(res, 403, `Frequência cheia (máx. ${maxPessoas}).`);
-  db.prepare('INSERT INTO membros (frequencia_id, matricula) VALUES (?, ?)').run(req.frequencia.id, matricula);
+  definirMembro(req.frequencia.id, u, true);
   res.json({ membros: membrosDe(req.frequencia.id) });
 });
 
@@ -217,7 +269,8 @@ app.delete('/frequencias/:id/membros/:matricula', autenticar, exigirMembro, (req
     return erro(res, 403, 'Só quem criou a frequência pode remover outras pessoas.');
   }
   if (alvo === f.dono) return erro(res, 400, 'Quem criou a frequência não pode ser removido.');
-  db.prepare('DELETE FROM membros WHERE frequencia_id = ? AND matricula = ?').run(f.id, alvo);
+  const m = membrosDe(f.id).find((x) => x.matricula === alvo);
+  if (m) definirMembro(f.id, m, false);
   salas.removeParticipant(sala(f.id), alvo).catch(() => {});
   res.json({ membros: membrosDe(f.id) });
 });
@@ -348,7 +401,7 @@ function gravacaoDoUsuario(req, res, next) {
     `SELECT g.*, f.nome AS frequencia FROM gravacoes g
      JOIN frequencias f ON f.id = g.frequencia_id
      JOIN membros m ON m.frequencia_id = f.id
-     WHERE g.id = ? AND m.matricula = ?`,
+     WHERE g.id = ? AND m.matricula = ? AND m.ativo = 1`,
   ).get(Number(req.params.gid), req.usuario.matricula);
   if (!g) return erro(res, 404, 'Gravação não encontrada.');
   req.gravacao = g;
